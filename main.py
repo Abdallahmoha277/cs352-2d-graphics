@@ -1,321 +1,177 @@
-import os
 import math
-import random
-import sys
-
-# ==========================================
-# D. Window Configuration (Position: 200, 0)
-# ==========================================
-os.environ["SDL_VIDEO_WINDOW_POS"] = "200,0"
+import os
 
 import pygame
 
-pygame.init()
-
-WIDTH, HEIGHT = 1200, 800
-screen = pygame.display.set_mode((WIDTH, HEIGHT))
-pygame.display.set_caption("231003820")  # Student ID as Window Title
-clock = pygame.time.Clock()
-
-# Neon Hologram Palette (Blade Runner 2049 Cyber-Noir)
-NEON_PALETTE = [
-    (255, 42, 133),   # Joi Magenta
-    (0, 229, 255),    # Rain Cyan
-    (255, 136, 0),    # Vegas Amber
-    (170, 75, 255),   # Ultraviolet
-    (0, 255, 160),    # Acid Teal
+SIZE = (1200, 800)
+CENTER, GROUND = 600, 740
+BEACON = (CENTER, 157)
+# Rows give the outside half-width of the ironwork at each height.
+PROFILE = [
+    (155, 10), (205, 13), (260, 15), (325, 19), (390, 24),
+    (450, 31), (516, 43), (555, 56), (592, 71), (629, 85),
+    (663, 99), (702, 113), (GROUND, 123),
 ]
+HOUSES = [(120, 83, 48), (212, 70, 36), (307, 86, 59),
+          (790, 81, 47), (890, 66, 36), (994, 94, 58)]
+LIGHT_COLORS = [(255, 208, 96), (255, 250, 231)]
 
-# Two Iconic Blade Runner 2049 Atmospheres (Toggle with 'W')
-ATMOSPHERES = {
-    "night": {
-        "sky_top": (8, 12, 24),
-        "sky_bottom": (22, 34, 58),
-        "sun_core": (255, 180, 90),
-        "sun_glow": (210, 95, 45),
-        "building_dark": (15, 20, 32),
-        "building_mid": (22, 28, 42),
-        "rib_color": (42, 54, 74),
-        "rain_color": (110, 175, 210),
-        "beam_color": (255, 235, 160, 48),
-    },
-    "smog": {
-        "sky_top": (125, 48, 18),
-        "sky_bottom": (225, 118, 42),
-        "sun_core": (255, 225, 150),
-        "sun_glow": (255, 155, 65),
-        "building_dark": (48, 22, 14),
-        "building_mid": (66, 30, 18),
-        "rib_color": (98, 48, 26),
-        "rain_color": (245, 185, 120),
-        "beam_color": (255, 240, 190, 55),
-    },
-}
 
-# Rain drops (x, y, length, speed)
-def create_rain(count=95):
-    return [
-        [random.uniform(0, WIDTH), random.uniform(0, HEIGHT), random.randint(14, 28), random.uniform(360, 560)]
-        for _ in range(count)
-    ]
+def draw_background(night):
+    image = pygame.Surface(SIZE)
+    top, bottom = ((8, 12, 24), (22, 34, 58)) if night else (
+        (93, 166, 223), (226, 222, 192)
+    )
+    for y in range(SIZE[1]):
+        color = tuple(round(a + (b - a) * y / 799) for a, b in zip(top, bottom))
+        pygame.draw.line(image, color, (0, y), (SIZE[0], y))
 
-def get_initial_state():
-    return {
-        "paused": False,
-        "atmosphere": "night",  # 'night' (Rainy LA) or 'smog' (Orange Dust)
-        "pulse_phase": 0.0,     # Scaling animation
-        "beam_phase": 0.0,      # Rotation animation
-        "spinner1_x": 150.0,    # Translation animation (Right)
-        "spinner2_x": 850.0,    # Translation animation (Left)
-        "player_x": 400.0,      # Player Police Spinner X
-        "player_y": 605.0,      # Player Police Spinner Y
-        "dragging": False,
-        "drag_offset": (0, 0),
-        "building_colors": [0, 1, 2, 1, 0],
-        "rain": create_rain(),
-    }
+    pygame.draw.circle(image, (210, 95, 45) if night else (255, 224, 153),
+                       (1010, 155), 65, 2)
+    pygame.draw.circle(image, (245, 248, 255) if night else (255, 243, 198),
+                       (1010, 155), 56)
+    return image
 
-state = get_initial_state()
 
-# Clickable building regions for Mouse Interaction
-BUILDING_RECTS = [
-    pygame.Rect(40, 330, 200, 410),   # Left Megastructure + Holo Billboard
-    pygame.Rect(265, 375, 155, 365),  # Mid-Left Stepped Tower
-    pygame.Rect(440, 220, 320, 520),  # Center Wallace-style Ziggurat
-    pygame.Rect(790, 330, 145, 410),  # Mid-Right Monolith
-    pygame.Rect(970, 420, 180, 320),  # Right Industrial Tower
-]
+def draw_houses(night):
+    image = pygame.Surface(SIZE, pygame.SRCALPHA)
+    wall, roof, ground = ((27, 34, 51), (18, 24, 39), (15, 20, 32)) if night else (
+        (179, 163, 145), (108, 108, 120), (136, 133, 115)
+    )
+    for x, width, height in HOUSES:
+        top = GROUND - height
+        pygame.draw.rect(image, wall, (x, top, width, height))
+        pygame.draw.polygon(image, roof, [
+            (x - 3, top), (x + 11, top - 17),
+            (x + width - 10, top - 17), (x + width + 3, top),
+        ])
+        for offset in range(13, width - 8, 19):
+            pygame.draw.rect(image, roof, (x + offset, top + 12, 7, 10))
+    pygame.draw.rect(image, ground, (0, GROUND, SIZE[0], SIZE[1] - GROUND))
+    return image
 
-# Pre-create transparent overlay for volumetric searchlights
-beam_surface = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
 
-# ==========================================
-# Drawing Functions (4+ 2D Shapes)
-# ==========================================
-def draw_sky_gradient(atmo):
-    top = atmo["sky_top"]
-    bot = atmo["sky_bottom"]
-    steps = 40
-    band_h = HEIGHT // steps
-    for i in range(steps):
-        t = i / (steps - 1)
-        col = (
-            int(top[0] + (bot[0] - top[0]) * t),
-            int(top[1] + (bot[1] - top[1]) * t),
-            int(top[2] + (bot[2] - top[2]) * t),
-        )
-        pygame.draw.rect(screen, col, (0, i * band_h, WIDTH, band_h + 1))
+def half_width(y):
+    for (y0, w0), (y1, w1) in zip(PROFILE, PROFILE[1:]):
+        if y0 <= y <= y1:
+            return w0 + (w1 - w0) * (y - y0) / (y1 - y0)
+    return PROFILE[0][1] if y < PROFILE[0][0] else PROFILE[-1][1]
 
-def draw_hazy_sun(atmo, phase):
-    # CIRCLES + SCALING Animation
-    pulse = int(78 + 11 * math.sin(phase))
-    pygame.draw.circle(screen, atmo["sun_glow"], (1010, 155), pulse, 3)
-    pygame.draw.circle(screen, atmo["sun_core"], (1010, 155), 56)
 
-def draw_searchlights(atmo, beam_phase):
-    # TRIANGLES + ROTATION Animation (Sweeping beams from Ziggurat top)
-    beam_surface.fill((0, 0, 0, 0))
-    origin = (600, 205)
-    length = 680
+def draw_tower(night):
+    image = pygame.Surface(SIZE, pygame.SRCALPHA)
+    iron, edge, shadow = ((177, 114, 48), (239, 179, 88), (91, 53, 35)) if night else (
+        (117, 91, 69), (163, 131, 98), (78, 62, 57)
+    )
 
-    # Left & right sweeping angles
-    angles = [
-        -math.pi / 2 - 0.55 + 0.42 * math.sin(beam_phase),
-        -math.pi / 2 + 0.55 - 0.42 * math.cos(beam_phase * 0.85),
-    ]
-    spread = 0.085
-    for ang in angles:
-        p1 = (origin[0] + length * math.cos(ang - spread), origin[1] + length * math.sin(ang - spread))
-        p2 = (origin[0] + length * math.cos(ang + spread), origin[1] + length * math.sin(ang + spread))
-        pygame.draw.polygon(beam_surface, atmo["beam_color"], [origin, p1, p2])
+    # The upper shaft is one lattice. Below the second deck it splits into piers.
+    def bands(y):
+        w = half_width(y)
+        gap = max(0, (y - 516) * 0.41)
+        return [(CENTER - w, CENTER + w)] if not gap else [
+            (CENTER - w, CENTER - gap), (CENTER + gap, CENTER + w),
+        ]
 
-    screen.blit(beam_surface, (0, 0))
+    rows = [155, *range(168, 516, 13), 516, *range(530, GROUND, 14), GROUND]
+    for y0, y1 in zip(rows, rows[1:]):
+        upper, lower = bands(y0), bands(y1)
+        if len(upper) != len(lower):
+            upper = [(upper[0][0], CENTER), (CENTER, upper[0][1])]
+        for (left0, right0), (left1, right1) in zip(upper, lower):
+            points = [(left0, y0), (right0, y0), (right1, y1), (left1, y1)]
+            pygame.draw.polygon(image, shadow, points)
+            pygame.draw.polygon(image, iron, points, 1)
+            for a, b in [(0.0, 0.5), (0.5, 1.0)]:
+                x0 = left0 + (right0 - left0) * a
+                x1 = left0 + (right0 - left0) * b
+                x2 = left1 + (right1 - left1) * a
+                x3 = left1 + (right1 - left1) * b
+                pygame.draw.aaline(image, iron, (x0, y0), (x3, y1))
+                pygame.draw.aaline(image, edge, (x1, y0), (x2, y1))
 
-def draw_megastructures(atmo, color_indices, pulse_phase):
-    dark = atmo["building_dark"]
-    mid = atmo["building_mid"]
-    rib = atmo["rib_color"]
+    for side in (-1, 1):
+        pygame.draw.lines(image, edge, False,
+                          [(CENTER + side * w, y) for y, w in PROFILE], 3)
+        pygame.draw.line(image, iron, (CENTER, 516), (CENTER + side * 92, GROUND), 3)
+    arch = [(CENTER + 96 * math.cos(i * math.pi / 48),
+             GROUND - 94 * math.sin(i * math.pi / 48)) for i in range(49)]
+    pygame.draw.lines(image, shadow, False, arch, 13)
+    pygame.draw.lines(image, edge, False, arch, 5)
+    pygame.draw.aalines(image, edge, False, arch)
 
-    # Ground & Horizon Line
-    pygame.draw.rect(screen, dark, (0, 740, WIDTH, 60))
-    pygame.draw.line(screen, NEON_PALETTE[color_indices[2]], (0, 740), (WIDTH, 740), 3)
+    for y, width, height in [(205, 37, 9), (516, 102, 13), (629, 186, 15)]:
+        x = CENTER - width // 2
+        pygame.draw.rect(image, shadow, (x, y - height // 2, width, height))
+        for post in range(x + 4, x + width - 2, 6):
+            pygame.draw.line(image, iron, (post, y - height // 2), (post, y + height // 2))
+        pygame.draw.line(image, edge, (x, y - height // 2), (x + width, y - height // 2), 2)
+        pygame.draw.line(image, iron, (x, y + height // 2), (x + width, y + height // 2), 2)
 
-    # 1. Left Brutalist Megastructure + Pulsing Hologram Billboard
-    c0 = NEON_PALETTE[color_indices[0]]
-    pts0 = [(40, 740), (65, 330), (215, 330), (240, 740)]
-    pygame.draw.polygon(screen, mid, pts0)
-    pygame.draw.polygon(screen, rib, pts0, 2)
-    pygame.draw.rect(screen, dark, (85, 380, 110, 145))
-    pygame.draw.rect(screen, c0, (85, 380, 110, 145), 3)
-    holo_r = int(24 + 5 * math.sin(pulse_phase * 1.4))
-    pygame.draw.circle(screen, c0, (140, 440), holo_r, 2)
-    pygame.draw.line(screen, c0, (105, 495), (175, 495), 3)
+    pygame.draw.polygon(image, iron, [(587, 159), (593, 147), (607, 147), (613, 159)])
+    pygame.draw.rect(image, shadow, (588, 159, 24, 11))
+    pygame.draw.line(image, edge, (588, 159), (612, 159), 2)
+    pygame.draw.line(image, edge, (CENTER, 105), (CENTER, 147), 2)
+    pygame.draw.circle(image, edge, (CENTER, 105), 2)
+    return image
 
-    # 2. Mid-Left Stepped Tower
-    c1 = NEON_PALETTE[color_indices[1]]
-    pts1 = [(265, 740), (265, 430), (305, 430), (305, 375),
-            (395, 375), (395, 430), (420, 430), (420, 740)]
-    pygame.draw.polygon(screen, dark, pts1)
-    pygame.draw.polygon(screen, rib, pts1, 2)
-    for wy in (470, 515, 560, 605):
-        pygame.draw.line(screen, c1, (295, wy), (390, wy), 3)
 
-    # 3. Center Iconic Ziggurat / Pyramid Tower (Wallace Corp Inspired)
-    c2 = NEON_PALETTE[color_indices[2]]
-    ziggurat = [(440, 740), (520, 220), (680, 220), (760, 740)]
-    pygame.draw.polygon(screen, mid, ziggurat)
-    pygame.draw.polygon(screen, c2, ziggurat, 2)
-    pygame.draw.rect(screen, dark, (545, 195, 110, 25))
-    pygame.draw.rect(screen, c2, (545, 195, 110, 25), 2)
-    # Architectural Ribs (Lines)
-    pygame.draw.line(screen, rib, (555, 220), (515, 740), 2)
-    pygame.draw.line(screen, rib, (600, 220), (600, 740), 2)
-    pygame.draw.line(screen, rib, (645, 220), (685, 740), 2)
-    # Pulsing Hologram Ring (Scaling Circle)
-    ring_r = int(42 + 8 * math.sin(pulse_phase))
-    pygame.draw.circle(screen, c2, (600, 430), ring_r, 3)
+def draw_night_lights(screen, overlay, time, color):
+    overlay.fill((0, 0, 0, 0))
+    angle = -math.pi / 2 + 1.05 * math.sin(time * 0.65)
+    for spread, alpha in [(0.044, 15), (0.025, 24), (0.010, 38)]:
+        ends = [(BEACON[0] + 900 * math.cos(angle + side * spread),
+                 BEACON[1] + 900 * math.sin(angle + side * spread)) for side in (-1, 1)]
+        pygame.draw.polygon(overlay, (255, 229, 169, alpha), [BEACON, *ends])
+    screen.blit(overlay, (0, 0))
 
-    # 4. Mid-Right Slanted Monolith + Triangular Holo Emblem
-    c3 = NEON_PALETTE[color_indices[3]]
-    pts3 = [(790, 740), (790, 380), (935, 330), (935, 740)]
-    pygame.draw.polygon(screen, dark, pts3)
-    pygame.draw.polygon(screen, rib, pts3, 2)
-    pygame.draw.rect(screen, mid, (820, 425, 85, 110))
-    pygame.draw.rect(screen, c3, (820, 425, 85, 110), 2)
-    pygame.draw.polygon(screen, c3, [(862, 445), (835, 510), (890, 510)], 2)
+    # Each bulb brightens at a different time; its center stays on the ironwork.
+    for index, y in enumerate(range(172, 739, 9)):
+        w = half_width(y)
+        for side in (-1, 1):
+            pulse = (0.5 + 0.5 * math.sin(time * 5 + index * 2.41 + side)) ** 8
+            if pulse > 0.23:
+                x = round(CENTER + side * w * 0.96)
+                radius = 1 + round(2 * pulse)
+                pygame.draw.circle(screen, color, (x, y), radius)
+                if pulse > 0.87:
+                    pygame.draw.line(screen, color, (x - 4, y), (x + 4, y))
+                    pygame.draw.line(screen, color, (x, y - 4), (x, y + 4))
 
-    # 5. Right Industrial Tower + Twin Spires (Triangles)
-    c4 = NEON_PALETTE[color_indices[4]]
-    pygame.draw.rect(screen, mid, (970, 420, 180, 320))
-    pygame.draw.rect(screen, rib, (970, 420, 180, 320), 2)
-    pygame.draw.polygon(screen, dark, [(995, 420), (1020, 340), (1045, 420)])
-    pygame.draw.polygon(screen, c4, [(995, 420), (1020, 340), (1045, 420)], 2)
-    pygame.draw.polygon(screen, dark, [(1075, 420), (1100, 340), (1125, 420)])
-    pygame.draw.polygon(screen, c4, [(1075, 420), (1100, 340), (1125, 420)], 2)
-    for wy in (480, 535, 590):
-        pygame.draw.line(screen, c4, (1000, wy), (1120, wy), 2)
 
-def draw_spinner(x, y, accent_color, facing_right=True):
-    # Flying Spinner (Polygon + Circular Thrusters)
-    if facing_right:
-        body = [(x, y + 25), (x + 25, y + 8), (x + 95, y + 12),
-                (x + 120, y + 25), (x + 100, y + 38), (x + 15, y + 38)]
-    else:
-        body = [(x, y + 25), (x + 25, y + 12), (x + 95, y + 8),
-                (x + 120, y + 25), (x + 105, y + 38), (x + 20, y + 38)]
-    pygame.draw.polygon(screen, (20, 26, 38), body)
-    pygame.draw.polygon(screen, accent_color, body, 2)
-    pygame.draw.circle(screen, accent_color, (int(x + 28), int(y + 38)), 7)
-    pygame.draw.circle(screen, accent_color, (int(x + 92), int(y + 38)), 7)
+def main():
+    os.environ["SDL_VIDEO_WINDOW_POS"] = "200,0"
+    pygame.init()
+    screen = pygame.display.set_mode(SIZE)
+    pygame.display.set_caption("231003820")
+    clock = pygame.time.Clock()
+    layers = {night: (draw_background(night), draw_houses(night), draw_tower(night))
+              for night in (True, False)}
+    overlay = pygame.Surface(SIZE, pygame.SRCALPHA)
+    night, light_color, time = True, 0, 0.0
 
-def draw_player_spinner(x, y):
-    # Downward Scanner Beam (Triangle)
-    beam = [(x, y + 16), (x - 32, y + 82), (x + 32, y + 82)]
-    pygame.draw.polygon(screen, (255, 220, 110), beam, 2)
-    # Tail Fin (Triangle)
-    fin = [(x - 52, y), (x - 72, y - 10), (x - 44, y - 10)]
-    pygame.draw.polygon(screen, (0, 229, 255), fin)
-    # Main Hull (Polygon)
-    hull = [(x - 58, y), (x - 30, y - 18), (x + 32, y - 18),
-            (x + 62, y), (x + 44, y + 16), (x - 42, y + 16)]
-    pygame.draw.polygon(screen, (18, 28, 42), hull)
-    pygame.draw.polygon(screen, (0, 229, 255), hull, 3)
-    # Thrusters (Circles)
-    pygame.draw.circle(screen, (255, 120, 30), (int(x - 28), int(y + 16)), 8)
-    pygame.draw.circle(screen, (255, 120, 30), (int(x + 30), int(y + 16)), 8)
+    while True:
+        time += clock.tick(60) / 1000
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT or (
+                event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE
+            ):
+                pygame.quit()
+                return
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_SPACE:
+                night = not night
+            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and night:
+                x, y = event.pos
+                if 105 <= y <= GROUND and abs(x - CENTER) <= half_width(y) + 7:
+                    light_color = 1 - light_color
 
-def draw_rain(atmo, drops):
-    # LINES + TRANSLATION Animation
-    col = atmo["rain_color"]
-    for dx, dy, length, _ in drops:
-        pygame.draw.line(screen, col, (dx, dy), (dx - 4, dy + length), 1)
+        sky, houses, tower = layers[night]
+        screen.blit(sky, (0, 0))
+        screen.blit(houses, (0, 0))
+        screen.blit(tower, (0, 0))
+        if night:
+            draw_night_lights(screen, overlay, time, LIGHT_COLORS[light_color])
+        pygame.display.flip()
 
-# ==========================================
-# Main Loop
-# ==========================================
-running = True
-while running:
-    dt = clock.tick(60) / 1000.0
 
-    for event in pygame.event.get():
-        if event.type == pygame.QUIT:
-            running = False
-
-        # Keyboard Controls
-        elif event.type == pygame.KEYDOWN:
-            if event.key == pygame.K_SPACE:
-                state["paused"] = not state["paused"]
-            elif event.key == pygame.K_w:
-                state["atmosphere"] = "smog" if state["atmosphere"] == "night" else "night"
-            elif event.key == pygame.K_r:
-                state = get_initial_state()
-            elif event.key == pygame.K_ESCAPE:
-                running = False
-
-        # Mouse Controls (Drag Player Spinner or Click Building to Cycle Neon Color)
-        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            mx, my = event.pos
-            if math.hypot(mx - state["player_x"], my - state["player_y"]) < 65:
-                state["dragging"] = True
-                state["drag_offset"] = (state["player_x"] - mx, state["player_y"] - my)
-            else:
-                for i, rect in enumerate(BUILDING_RECTS):
-                    if rect.collidepoint(mx, my):
-                        state["building_colors"][i] = (state["building_colors"][i] + 1) % len(NEON_PALETTE)
-                        break
-
-        elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
-            state["dragging"] = False
-
-        elif event.type == pygame.MOUSEMOTION and state["dragging"]:
-            mx, my = event.pos
-            state["player_x"] = max(75, min(WIDTH - 75, mx + state["drag_offset"][0]))
-            state["player_y"] = max(60, min(HEIGHT - 90, my + state["drag_offset"][1]))
-
-    # Continuous Arrow-Key Piloting
-    keys = pygame.key.get_pressed()
-    speed = 290 * dt
-    if keys[pygame.K_LEFT]:
-        state["player_x"] = max(75, state["player_x"] - speed)
-    if keys[pygame.K_RIGHT]:
-        state["player_x"] = min(WIDTH - 75, state["player_x"] + speed)
-    if keys[pygame.K_UP]:
-        state["player_y"] = max(60, state["player_y"] - speed)
-    if keys[pygame.K_DOWN]:
-        state["player_y"] = min(HEIGHT - 90, state["player_y"] + speed)
-
-    # Update Continuous Animations
-    if not state["paused"]:
-        state["pulse_phase"] += 2.4 * dt
-        state["beam_phase"] += 1.2 * dt
-
-        state["spinner1_x"] += 195 * dt
-        if state["spinner1_x"] > WIDTH + 40:
-            state["spinner1_x"] = -140
-
-        state["spinner2_x"] -= 235 * dt
-        if state["spinner2_x"] < -140:
-            state["spinner2_x"] = WIDTH + 40
-
-        for drop in state["rain"]:
-            drop[0] -= 45 * dt
-            drop[1] += drop[3] * dt
-            if drop[1] > HEIGHT:
-                drop[0] = random.uniform(0, WIDTH + 40)
-                drop[1] = random.uniform(-40, -5)
-
-    # Render Frame
-    atmo = ATMOSPHERES[state["atmosphere"]]
-    draw_sky_gradient(atmo)
-    draw_hazy_sun(atmo, state["pulse_phase"])
-    draw_searchlights(atmo, state["beam_phase"])
-    draw_megastructures(atmo, state["building_colors"], state["pulse_phase"])
-    draw_spinner(state["spinner1_x"], 215, (0, 229, 255), facing_right=True)
-    draw_spinner(state["spinner2_x"], 275, (255, 42, 133), facing_right=False)
-    draw_player_spinner(state["player_x"], state["player_y"])
-    draw_rain(atmo, state["rain"])
-
-    pygame.display.flip()
-
-pygame.quit()
-sys.exit()
+if __name__ == "__main__":
+    main()
